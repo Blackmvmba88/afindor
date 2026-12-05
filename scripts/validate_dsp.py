@@ -3,8 +3,7 @@ from __future__ import annotations
 import numpy as np
 
 from blackmamba_tuner.music import frequency_to_note
-from blackmamba_tuner.pitch import LibrosaPyinEngine
-
+from blackmamba_tuner.pitch import GuitarPitchEngine
 
 SAMPLE_RATE = 44_100
 STANDARD_GUITAR = (
@@ -29,7 +28,7 @@ def synthetic_string(frequency_hz: float, duration: float = 0.25) -> np.ndarray:
 
 
 def main() -> int:
-    engine = LibrosaPyinEngine()
+    engine = GuitarPitchEngine()
     failures = 0
 
     print("BlackMamba Tuner — DSP validation")
@@ -49,8 +48,7 @@ def main() -> int:
         frequency_error = result.frequency_hz - expected_hz
         passed = (
             reading.label == expected_note
-            and abs(reading.cents) <= 5.0
-            and result.confidence >= engine.min_confidence
+            and abs(reading.cents) <= 1.0
         )
         state = "PASS" if passed else "FAIL"
         print(

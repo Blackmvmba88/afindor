@@ -64,7 +64,7 @@ class LibrosaPyinEngine:
         midi_bins = np.rint(69.0 + 12.0 * np.log2(frequencies / 440.0)).astype(np.int16)
         unique_bins, counts = np.unique(midi_bins, return_counts=True)
         max_count = int(np.max(counts))
-        candidate_bins = set(int(value) for value in unique_bins[counts == max_count])
+        candidate_bins = {int(value) for value in unique_bins[counts == max_count]}
 
         selected_bin = next(
             int(value) for value in reversed(midi_bins) if int(value) in candidate_bins
@@ -118,3 +118,60 @@ class LibrosaPyinEngine:
 
         frequency = self._select_observed_frequency(frequencies)
         return PitchResult(frequency, confidence, rms, True)
+
+
+class GuitarPitchEngine:
+    """YIN with an FFT-based difference function and fractional-period fitting."""
+
+    frame_length = 4096
+    min_rms = 0.00065
+
+    def detect(self, samples: np.ndarray, sample_rate: int) -> PitchResult:
+        if samples.size < self.frame_length:
+            return PitchResult(None, 0.0, 0.0, False)
+
+        frame = np.asarray(samples[-self.frame_length:], dtype=np.float64)
+        frame = frame - frame.mean()
+        rms = float(np.sqrt(np.mean(frame ** 2)))
+        if rms < self.min_rms:
+            return PitchResult(None, 0.0, rms, False)
+
+        min_lag = max(2, int(sample_rate / 1200))
+        max_lag = min(int(np.ceil(sample_rate / 60)), self.frame_length // 2)
+        comparison_size = frame.size - max_lag - 1
+        reference = frame[:comparison_size]
+        fft_size = 2 * self.frame_length
+        correlation = np.fft.irfft(
+            np.fft.rfft(frame, fft_size) * np.fft.rfft(reference, fft_size).conj(),
+            fft_size,
+        )[:max_lag + 2]
+        energy = np.concatenate(([0.0], np.cumsum(frame ** 2)))
+        lags = np.arange(max_lag + 2)
+        difference = np.maximum(
+            0.0, energy[comparison_size] + energy[comparison_size + lags]
+            - energy[lags] - 2 * correlation,
+        )
+        normalized = np.ones_like(difference)
+        normalized[1:] = (
+            difference[1:] * lags[1:] / np.maximum(np.cumsum(difference[1:]), 1e-12)
+        )
+        candidates = np.flatnonzero(
+            (normalized[min_lag:max_lag + 1] <= normalized[min_lag - 1:max_lag])
+            & (normalized[min_lag:max_lag + 1] < normalized[min_lag + 1:max_lag + 2])
+            & (normalized[min_lag:max_lag + 1] < 0.16)
+        )
+        if not candidates.size:
+            return PitchResult(None, 0.0, rms, False)
+
+        periods = candidates + min_lag
+        lag = int(periods[0])
+        # A strong second harmonic can produce a convincing half-period.
+        # Prefer a near-double period only if it explains much more of the frame.
+        doubles = periods[np.abs(periods - 2 * lag) <= max(2, 0.03 * lag)]
+        if doubles.size and normalized[doubles[0]] < 0.4 * normalized[lag] - 0.012:
+            lag = int(doubles[0])
+        left, center, right = difference[lag - 1:lag + 2]
+        curvature = left - 2 * center + right
+        offset = (left - right) / (2 * curvature) if curvature > 0 else 0.0
+        period = lag + float(np.clip(offset, -0.5, 0.5))
+        return PitchResult(sample_rate / period, float(1 - normalized[lag]), rms, True)

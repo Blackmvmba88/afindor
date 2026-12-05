@@ -23,6 +23,7 @@ dev = [
 
 [project.scripts]
 blackmamba-tuner = "blackmamba_tuner.app:main"
+blackmamba-tuner-doctor = "blackmamba_tuner.doctor:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

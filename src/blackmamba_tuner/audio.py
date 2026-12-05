@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+from typing import Self
 
 import numpy as np
 import sounddevice as sd
@@ -130,7 +131,7 @@ class AudioInput:
                 )
             )
 
-    def __enter__(self) -> AudioInput:
+    def __enter__(self) -> Self:
         self.start()
         return self
 

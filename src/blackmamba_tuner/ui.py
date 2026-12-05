@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from .audio import AudioInput
+from .guitar_view import GuitarView
 from .intelligence import MusicalGuidance, MusicalIntelligence
 from .music import frequency_to_note
 from .pitch import GuitarPitchEngine, PitchEngine, PitchResult
@@ -28,8 +29,8 @@ from .reference import (
     STRINGS,
     STRINGS_BY_MIDI,
     GuitarString,
-    bake_reference_tones,
     compare_waveforms,
+    load_reference_tones,
 )
 from .settings import SettingsStore
 from .themes import THEMES, Theme, build_stylesheet, get_theme
@@ -69,7 +70,7 @@ class CentsMeter(QWidget):
             x = center_x + (cents / 50.0) * half_width
             tick_height = 26 if cents == 0 else 14
             painter.drawLine(int(x), baseline - tick_height, int(x), baseline + 4)
-            painter.drawText(int(x - 14), baseline + 24, 28, 20, Qt.AlignCenter, str(cents))
+            painter.drawText(int(x - 14), baseline + 9, 28, 20, Qt.AlignCenter, str(cents))
 
         if self._cents is None:
             return
@@ -123,46 +124,20 @@ class StringButton(QPushButton):
     def __init__(self, string: GuitarString) -> None:
         super().__init__()
         self.string = string
-        self.fretboard = False
-        self.highlighted = False
+        self.setText(string.note)
         self.setAccessibleName(f"Reproducir cuerda {string.number}, {string.note}")
         self.setToolTip(f"{string.frequency:.2f} Hz")
         self.setMinimumHeight(33)
 
-    def display(self, fretboard: bool, highlighted: bool) -> None:
-        self.fretboard = fretboard
-        self.highlighted = highlighted
-        self.setText("" if fretboard else self.string.note)
-        background = "#302016" if fretboard else "#171717"
-        if highlighted:
-            background = "#654631" if fretboard else "#303030"
+    def display(self, highlighted: bool) -> None:
+        background = "#272D33" if highlighted else "#17191C"
+        border = self.string.color if highlighted else "#33383E"
         self.setStyleSheet(
             f"QPushButton {{color: {self.string.color}; background: {background};"
-            " padding: 3px 6px; border-radius: 4px; font-weight: bold;}"
+            f" border: 1px solid {border}; border-radius: 6px; font-weight: bold;"
+            " padding: 3px 6px;}"
             f"QPushButton:hover, QPushButton:focus {{border-color: {self.string.color};}}"
         )
-        self.update()
-
-    def paintEvent(self, event) -> None:
-        super().paintEvent(event)
-        if not self.fretboard:
-            return
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        color = QColor(self.string.color)
-        painter.setPen(color)
-        painter.drawText(12, 0, 75, self.height(), Qt.AlignVCenter,
-                         f"{self.string.number}   {self.string.note}")
-        start, end = 88, self.width() - 18
-        for fret in range(7):
-            x = round(start + (end - start) * fret / 6)
-            painter.setPen(QColor("#BE9872") if fret == 0 else QColor("#75553E"))
-            painter.drawLine(x, 2, x, self.height() - 2)
-        color.setAlpha(255 if self.highlighted or self.underMouse() else 145)
-        width = 0.8 + 0.33 * self.string.number
-        painter.setPen(QPen(color, width))
-        painter.drawLine(start, self.height() // 2, end, self.height() // 2)
-
 
 class PitchWorker(QThread):
     detected = Signal(object, object)
@@ -252,7 +227,7 @@ class TunerWindow(QMainWindow):
         self.theme = get_theme(self.settings.theme_key)
         self.audio = AudioInput()
         self.engine = GuitarPitchEngine()
-        self.reference_tones = bake_reference_tones()
+        self.reference_tones = load_reference_tones()
         self.reference_stream = None
         self.reference_midi: int | None = None
         self.reference_tail_until = 0.0
@@ -268,8 +243,8 @@ class TunerWindow(QMainWindow):
 
         root = QWidget()
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(32, 24, 32, 28)
-        layout.setSpacing(10)
+        layout.setContentsMargins(28, 16, 28, 18)
+        layout.setSpacing(7)
 
         header = QHBoxLayout()
         brand_label = QLabel("BLACKMAMBA TUNER")
@@ -291,7 +266,7 @@ class TunerWindow(QMainWindow):
 
         self.note_label = QLabel("—")
         self.note_label.setAlignment(Qt.AlignCenter)
-        self.note_label.setFont(QFont("Arial", 62, QFont.Bold))
+        self.note_label.setFont(QFont("Arial", 54, QFont.Bold))
 
         self.frequency_label = QLabel("Play a string")
         self.frequency_label.setAlignment(Qt.AlignCenter)
@@ -305,6 +280,8 @@ class TunerWindow(QMainWindow):
         self.waveform_legend = QLabel("Onda  ·  Micrófono (continua)   /   Referencia (discontinua)")
         self.waveform_legend.setObjectName("mutedLabel")
         self.waveform_legend.setAlignment(Qt.AlignCenter)
+        self.guitar = GuitarView()
+        self.guitar.plucked.connect(self.play_reference)
         self.string_layout = QHBoxLayout()
         self.string_buttons = {}
         for string in STRINGS:
@@ -341,10 +318,11 @@ class TunerWindow(QMainWindow):
         layout.addWidget(self.note_label)
         layout.addWidget(self.frequency_label)
         layout.addWidget(self.cents_label)
+        layout.addWidget(self.guitar, 1)
+        layout.addLayout(self.string_layout)
         layout.addWidget(self.meter)
         layout.addWidget(self.waveform_legend)
         layout.addWidget(self.waveform)
-        layout.addLayout(self.string_layout)
         layout.addLayout(confidence_row)
         layout.addWidget(self.status_label)
         layout.addWidget(self.guidance_label)
@@ -359,11 +337,7 @@ class TunerWindow(QMainWindow):
         self.meter.set_theme(theme)
         self.waveform.theme = theme
         self.waveform.update()
-        fretboard = theme.key == "guitar"
-        self.string_layout.setDirection(
-            QHBoxLayout.Direction.TopToBottom if fretboard else QHBoxLayout.Direction.LeftToRight
-        )
-        self.string_layout.setSpacing(2 if fretboard else 8)
+        self.guitar.setVisible(theme.key == "guitar")
         self._show_string(self.active_midi)
 
     def _show_string(self, midi: int | None) -> None:
@@ -373,8 +347,10 @@ class TunerWindow(QMainWindow):
         self.note_label.setStyleSheet(f"color: {color};")
         self.meter.string_color = string.color if string else None
         self.meter.update()
+        self.guitar.highlighted = midi
+        self.guitar.update()
         for value, button in self.string_buttons.items():
-            button.display(self.theme.key == "guitar", value == midi)
+            button.display(value == midi)
 
     def _clear_pitch(self) -> None:
         self._cents_history.clear()

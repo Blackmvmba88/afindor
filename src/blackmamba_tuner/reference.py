@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
+from wave import open as open_wave
 
 import numpy as np
 
 SAMPLE_RATE = 44_100
-DURATION = 1.65
+ASSETS = Path(__file__).with_name("assets")
 
 
 @dataclass(frozen=True)
@@ -31,21 +33,17 @@ STRINGS = (
 STRINGS_BY_MIDI = {string.midi: string for string in STRINGS}
 
 
-def bake_reference_tones() -> dict[int, np.ndarray]:
-    """Render fixed-pitch plucks once, before any playback is requested."""
-    time = np.arange(round(DURATION * SAMPLE_RATE)) / SAMPLE_RATE
-    attack = np.minimum(time / 0.012, 1.0)
-    release = np.clip((DURATION - time) / 0.09, 0.0, 1.0)
+def load_reference_tones() -> dict[int, np.ndarray]:
+    """Decode all six packaged recordings before users request playback."""
     tones = {}
     for string in STRINGS:
-        phase = 2 * np.pi * string.frequency * time
-        tone = (
-            0.65 * np.sin(phase) * np.exp(-1.6 * time)
-            + 0.23 * np.sin(2 * phase) * np.exp(-3.0 * time)
-            + 0.10 * np.sin(3 * phase) * np.exp(-5.0 * time)
-            + 0.04 * np.sin(4 * phase) * np.exp(-7.0 * time)
-        )
-        tones[string.midi] = (0.48 * attack * release * tone).astype(np.float32)
+        with open_wave(str(ASSETS / f"{string.note}.wav"), "rb") as audio:
+            if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (
+                1, 2, SAMPLE_RATE
+            ):
+                raise ValueError(f"Formato no válido para la cuerda {string.note}")
+            data = audio.readframes(audio.getnframes())
+        tones[string.midi] = np.frombuffer(data, dtype="<i2").astype(np.float32) / 32768
     return tones
 
 

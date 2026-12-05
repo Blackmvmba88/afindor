@@ -1,7 +1,7 @@
 import numpy as np
 
 from blackmamba_tuner.pitch import GuitarPitchEngine
-from blackmamba_tuner.reference import SAMPLE_RATE, STRINGS, bake_reference_tones
+from blackmamba_tuner.reference import SAMPLE_RATE, STRINGS, load_reference_tones
 
 
 def test_tracks_fading_and_drifting_strings():
@@ -21,14 +21,19 @@ def test_tracks_fading_and_drifting_strings():
 
 def test_reference_tones_match_each_open_string_and_silence_is_rejected():
     engine = GuitarPitchEngine()
-    tones = bake_reference_tones()
+    tones = load_reference_tones()
     for string in STRINGS:
         tone = tones[string.midi]
         assert tone[0] == 0
         assert abs(tone[-1]) < 0.001
-        result = engine.detect(tone[4096:8192], SAMPLE_RATE)
-        assert result.voiced
-        assert abs(1200 * np.log2(result.frequency_hz / string.frequency)) < 1
+        readings = []
+        for seconds in np.arange(0.22, 0.92, 0.053):
+            start = int(seconds * SAMPLE_RATE)
+            result = engine.detect(tone[start:start + 4096], SAMPLE_RATE)
+            assert result.voiced
+            readings.append(1200 * np.log2(result.frequency_hz / string.frequency))
+        assert abs(np.median(readings)) < 1
+        assert np.max(np.abs(readings)) < 4
     assert not engine.detect(np.zeros(4096), SAMPLE_RATE).voiced
     noise = np.random.default_rng(20).normal(0, 0.004, 4096)
     assert not engine.detect(noise, SAMPLE_RATE).voiced

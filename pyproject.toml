@@ -34,3 +34,6 @@ pythonpath = ["src"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+
+[tool.setuptools.package-data]
+blackmamba_tuner = ["assets/*.wav", "assets/*.png", "assets/*.txt", "assets/*.md"]
